@@ -23,9 +23,9 @@ class Tool:
             "function": {
                 "name": self._name,
                 "parameters": {
-                    **self._params, **{
-                        "required": self._required,
-                    }
+                    "type": "object",
+                    "properties": self._params,
+                    "required": self._required,
                 },
             },
         }
@@ -134,14 +134,11 @@ class BashTool(Tool):
     def __init__(self):
         self._name = "bash"
         self._params = {
-                "type": "object",
-                "properties": {
-                    "command": {
-                        "type": "string",
-                    },
-                    "timeout": {
-                        "type": "integer",
-                    },
+                 "command": {
+                    "type": "string",
+                },
+                "timeout": {
+                    "type": "integer",
                 },
             }
         self._required = ["command"]
