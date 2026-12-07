@@ -1,0 +1,1 @@
+create a script in ./scripts/micropython-activate.sh that is analogous to ./venv/bin/activate and targets ./venv-micropython (currently empty), install requests and unittest for micropython there as well, I will be porting the project to it; do not edit python code but make sure unittest tries to run and fails under micropython
