@@ -1,12 +1,36 @@
 from concurrent.futures import ThreadPoolExecutor
 import time
-import queue
+#import queue
 import os
 import sys
 import requests
 import json
 import threading
 import subprocess
+
+class QueueEmpty(Exception):
+    pass
+
+class Queue:
+    def __init__(self):
+        self._q = []
+
+    def put(self, item):
+        self._q.append(item)
+
+    def __len__(self):
+        return len(self._q)
+
+    def get(self, **kwargs):
+        return self.get_nowait()
+
+    def get_nowait(self):
+        if len(self._q) == 0:
+            raise QueueEmpty()
+        else:
+            first = self._q[0]
+            self._q.remove(first)
+            return first
 
 class Tool:
     def __init__(self, name, params, required):
@@ -86,7 +110,7 @@ class Meow:
             self._out.put(message)
             tool_calls = message.get("tool_calls", [])
             self.run_tools(tool_calls)
-        except queue.Empty as e:
+        except QueueEmpty as e:
             pass # ignoring empty
 
     def run_tools(self, tool_calls):
@@ -169,8 +193,8 @@ def print_event(**event):
 if __name__ == "__main__":
     tools = [BashTool()]
     api = API(OPENAI_API_KEY=os.environ.get("OPENAI_API_KEY"), tools=tools)
-    incoming = queue.Queue()
-    out = queue.Queue()
+    incoming = Queue()
+    out = Queue()
     meow = Meow(api=api, _in=incoming, out=out, tools=tools)
 
     stop = threading.Event()
@@ -197,7 +221,7 @@ if __name__ == "__main__":
         try:
             event = out.get(block=True, timeout=1)
             print_event(**event)
-        except queue.Empty as e:
+        except QueueEmpty as e:
             pass
         except Exception as e:
             print(e)

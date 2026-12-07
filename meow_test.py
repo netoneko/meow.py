@@ -22,14 +22,14 @@ What the suite locks in:
 
 import io
 import json
-import queue
+# import queue
 import sys
 import unittest
 from collections import deque
 
 import meow
 from meow import API, BashTool, Meow, Tool, print_event
-
+from meow import Queue, QueueEmpty
 
 class FakeResponse:
     def __init__(self, payload):
@@ -73,7 +73,7 @@ def drain(q):
     while True:
         try:
             items.append(q.get_nowait())
-        except queue.Empty:
+        except QueueEmpty:
             return items
 
 
@@ -129,8 +129,8 @@ class MeowTestCase(unittest.TestCase):
         self.transport = Transport()
         self.transport.install()
         self.addCleanup(self.transport.restore)
-        self.inc = queue.Queue()
-        self.out = queue.Queue()
+        self.inc = Queue()
+        self.out = Queue()
 
     def make_api(self):
         return API(OPENAI_API_KEY="test-token", tools=[EchoTool()])
