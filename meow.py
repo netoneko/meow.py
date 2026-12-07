@@ -50,7 +50,7 @@ class API:
                           "tool_choice": "auto",
                       })
             data = res.json()
-            print(data)
+#            print(data)
             last_message = data["choices"][0]["message"]
             self._messages.append(last_message)
             return last_message
@@ -74,6 +74,7 @@ class Meow:
 
         try:
             prompt = self._in.get_nowait()
+            self._out.put(prompt)
             message = self._api.message(prompt)
             self._out.put(message)
             tool_calls = message.get("tool_calls", [])
@@ -86,28 +87,39 @@ class Meow:
             self._done = True
 
         for tool_call in tool_calls:
+            event = None
             try:
-                print(tool_call)
+#                print(tool_call)
                 func = tool_call["function"]
                 tool = self.find_tool(func["name"])
                 if not tool:
                     raise Exception(f"tool {func.get("name")} not found")
 
                 params = json.loads(func.get("arguments", "{}"))
+                # this is a fake event for printing 
+                self._out.put({
+                                  "role": "tool",
+                                  "content": f"executing {tool.name()} with arguments {params}"
+                              })
+                
                 result = tool.run(**params)
-                print(result)
-                self._in.put({
-                                 "role": "tool",
-                                 "tool_call_id": tool_call["id"],
-                                 "content": result,
-                             })
+                event = {
+                    "role": "tool",
+                    "tool_call_id": tool_call["id"],
+                    "content": result,
+                }
+
             except Exception as e:
                 print(e)
-                self._in.put({
-                                 "role": "tool",
-                                 "tool_call_id": tool_call["id"],
-                                 "content": f"tool failed: {e}", 
-                             })
+                event = {
+                    "role": "tool",
+                    "tool_call_id": tool_call["id"],
+                    "content": f"tool failed: {e}",
+                }
+            finally:
+                # print(event)
+                self._in.put(event)
+                # we are not putting it into self._out because it will be processed on the next tick
 
     def find_tool(self, name):
         for tool in tools:
@@ -134,6 +146,16 @@ class BashTool(Tool):
         status, output = subprocess.getstatusoutput(f"/bin/bash -c '{command}'")
         return f"{output}\nExit status: {status}"
 
+
+def print_event(**event):
+#    print(event)
+    role = event.get('role')
+    content = event.get('content')
+    reasoning = event.get('reasoning')
+    if reasoning:
+        print(reasoning)
+    if content:
+        print(content)
 
 if __name__ == "__main__":
     tools = [BashTool()]
@@ -162,12 +184,14 @@ if __name__ == "__main__":
 
     print("processing request...")
     while not stop.is_set():
-        print('draining')
+#        print('draining')
         try:
             event = out.get(block=True, timeout=1)
-            print(json.dumps(event, 2, 2))
-        except Exception as e:
+            print_event(**event)
+        except queue.Empty as e:
             pass
+        except Exception as e:
+            print(e)
         finally:
             if meow.done():
                 stop.set() 
