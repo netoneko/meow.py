@@ -12,12 +12,13 @@ class Tool:
         self._name = name
         self._params = params
         self._required = required
+
     def to_json(self):
         return {
             "type": "function",
             "function": {
                 "name": self._name,
-                "properties": self._properties,
+                "properties": self._params,
             },
             "required": self._required,
         }
@@ -44,7 +45,7 @@ class API:
                       json = {
                           "model": self._model,
                           "messages": self._messages,
-                          "tools": self.tools,
+                          "tools": [t.to_json() for t in self._tools],
                           "tool_choice": "auto",
                       })
             data = res.json()
@@ -78,12 +79,22 @@ class Meow:
 
             if len(tool_calls) == 0:
                 self._done = True
+
+            for tool_call in tool_calls:
+                print(tool_call)
+                tool = find_tool(tool_call["name"])
+                params = tool_call["parameters"]
+                tool.run(**params)
+                
         except queue.Empty as e:
             pass # ignoring empty
 
-if __name__ == "__main__":
-    tools = [
-        Tool("bash", [{
+    def find_tool(self):
+        return self._api._tools[0]
+
+class BashTool(Tool):
+    def __init__(self):
+        super().__init__("bash", [{
                 "type": "object",
                 "properties": {
                     "command": {
@@ -94,7 +105,14 @@ if __name__ == "__main__":
                     }
                 }
              }], ["command"])
-    ]
+
+    def run(self, command: str, timeout: int):
+        print(f"command={command} timeout={timeout}")
+        return "oof"
+        
+
+if __name__ == "__main__":
+    tools = [BashTool()]
     api = API(OPENAI_API_KEY=os.environ.get("OPENAI_API_KEY"), tools=tools)
     incoming = queue.Queue()
     out = queue.Queue()
