@@ -200,16 +200,21 @@ if __name__ == "__main__":
     meow = Meow(api=api, _in=incoming, out=out, tools=tools)
 
     stop = threading.Event()
+    work_finished = _thread.allocate_lock()
     def work(ms: int):
-        while not stop.is_set():
-            try:
-                meow.tick()
-                stop.wait(ms / 1000)
-            except Exception as e:
-                print(e)
+        work_finished.acquire()
+        try:
+            while not stop.is_set():
+                try:
+                    meow.tick()
+                    stop.wait(ms / 1000)
+                except Exception as e:
+                    print(e)
+        finally:
+            work_finished.release()
 
-    pool = ThreadPoolExecutor(max_workers=1)
-    pool.submit(work, 100)
+    
+    _thread.start_new_thread(work, (100,))
 
     line = input().strip()
     incoming.put({
@@ -234,4 +239,4 @@ if __name__ == "__main__":
 
 
     print("shutting down...")
-    pool.shutdown(wait=True)
+    sys.exit(0)
