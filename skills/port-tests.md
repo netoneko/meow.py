@@ -1,0 +1,1 @@
+Edit the tests for this project to unittest. You can use `. ./venv/bin/activate` as a venv. Mock responses, see that new tests ass as previous tests did. The goal is to eventually port the whole project to micropython, that is why unittest was chosen.
