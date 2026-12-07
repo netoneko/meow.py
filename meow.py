@@ -146,7 +146,10 @@ class BashTool(Tool):
     # timeout is ignored
     def run(self, command: str, timeout=None):
         # print(f"command={command} timeout={timeout}")
-        status, output = subprocess.getstatusoutput(f"/bin/bash -c '{command}'")
+        escaped = command.replace("'", "'\\''")
+        full_command = f"/bin/bash -c '{escaped}'"
+        print(full_command)
+        status, output = subprocess.getstatusoutput(full_command)
         return f"{output}\nExit status: {status}"
 
 
