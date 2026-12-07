@@ -223,12 +223,13 @@ if __name__ == "__main__":
         try:
             event = out.get(block=True, timeout=1)
             print_event(**event)
+            stop.wait(1)
         except QueueEmpty as e:
             pass
         except Exception as e:
             print(e)
         finally:
-            if meow.done():
+            if meow.done() and len(out) == 0:
                 stop.set() 
 
 
