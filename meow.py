@@ -5,6 +5,7 @@ import os
 import sys
 import requests
 import json
+import _thread
 import threading
 import subprocess
 
@@ -14,20 +15,23 @@ class QueueEmpty(Exception):
 class Queue:
     def __init__(self):
         self._q = []
+        self._lock = _thread.allocate_lock() 
 
     def put(self, item):
-        self._q.append(item)
+        with self._lock:
+            self._q.append(item)
 
     def __len__(self):
-        return len(self._q)
+        with self._lock:
+           return len(self._q)
 
     def get(self, **kwargs):
         return self.get_nowait()
 
     def get_nowait(self):
-        if len(self._q) == 0:
-            raise QueueEmpty()
-        else:
+        with self._lock:
+            if len(self._q) == 0:
+                raise QueueEmpty()
             return self._q.pop(0)
 
 class Tool:
