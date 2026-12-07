@@ -13,6 +13,9 @@ class Tool:
         self._params = params
         self._required = required
 
+    def name(self):
+        return self._name
+
     def to_json(self):
         return {
             "type": "function",
@@ -32,11 +35,8 @@ class API:
         self._messages = []
         self._tools = kwargs.get("tools", [])
 
-    def message(self, prompt):
-        self._messages.append({
-                                  "role": "user",
-                                  "content": prompt,
-                              })
+    def message(self, data):
+        self._messages.append(data)
 
         try:
             res = requests.post(url=f"{self._host}/{self._base_path}", headers={
@@ -76,21 +76,42 @@ class Meow:
             message = self._api.message(prompt)
             self._out.put(message)
             tool_calls = message.get("tool_calls", [])
-
-            if len(tool_calls) == 0:
-                self._done = True
-
-            for tool_call in tool_calls:
-                print(tool_call)
-                tool = find_tool(tool_call["name"])
-                params = tool_call["parameters"]
-                tool.run(**params)
-                
+            self.run_tools(tool_calls)
         except queue.Empty as e:
             pass # ignoring empty
 
-    def find_tool(self):
-        return self._api._tools[0]
+    def run_tools(self, tool_calls):
+        if len(tool_calls) == 0:
+            self._done = True
+
+        for tool_call in tool_calls:
+            try:
+                print(tool_call)
+                func = tool_call["function"]
+                tool = self.find_tool(func["name"])
+                if not tool:
+                    raise Exception(f"tool {func.get("name")} not found")
+
+                params = json.loads(func.get("arguments", "{}"))
+                result = tool.run(**params)
+                print(result)
+                self._in.put({
+                                 "role": "tool",
+                                 "tool_call_id": tool_call["id"],
+                                 "content": result,
+                             })
+            except Exception as e:
+                print(e)
+                self._in.put({
+                                 "role": "tool",
+                                 "tool_call_id": tool_call["id"],
+                                 "content": f"tool failed: {e}", 
+                             })
+
+    def find_tool(self, name):
+        for tool in tools:
+            if name == tool.name():
+                return tool
 
 class BashTool(Tool):
     def __init__(self):
@@ -106,7 +127,7 @@ class BashTool(Tool):
                 }
              }], ["command"])
 
-    def run(self, command: str, timeout: int):
+    def run(self, command: str, timeout=None):
         print(f"command={command} timeout={timeout}")
         return "oof"
         
@@ -131,7 +152,10 @@ if __name__ == "__main__":
     pool.submit(work, 100)
 
     line = input().strip()
-    incoming.put(line)
+    incoming.put({
+                     "role": "user",
+                     "content": line,
+                 })
 
     print("processing request...")
     while not stop.is_set():
