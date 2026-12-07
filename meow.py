@@ -3,13 +3,42 @@ import time
 import queue
 import os
 import sys
+import requests
+import json
+import threading
 
 class API:
     def __init__(self, **kwargs):
-        pass
+        self._token = kwargs.get("OPENAI_API_KEY")
+        self._host = kwargs.get("OPENAI_HOST", "https://api.z.ai")
+        self._model = kwargs.get("OPENAI_MODEL", "glm-5.3-flash")
+        self._base_path = kwargs.get("OPENAI_BASE_PATH", "api/coding/paas/v4/chat/completions")
+        self._messages = []
 
     def message(self, prompt):
-        return "pong"
+        self._messages.append({
+                                  "role": "user",
+                                  "content": prompt,
+                              })
+
+        try:
+            res = requests.post(url=f"{self._host}/{self._base_path}", headers={
+                          "Authorization": f"Bearer {self._token}",
+                      },
+                      json = {
+                          "model": self._model,
+                          "messages": self._messages,
+                          "tools": [],
+                          "tool_choice": "auto",
+                      })
+            data = res.json()
+            print(data)
+            last_message = data["choices"][0]["message"]
+            self._messages.append(last_message)
+            return last_message
+        except Exception as e:
+            raise e # will deal with it later
+        
 
 class Meow:
     def __init__(self, api=None, _in=None, out=None):
@@ -23,42 +52,54 @@ class Meow:
         return self._done
     
     def tick(self):
-#        print(f"tick {self._ticks}")
         self._ticks += 1
 
         try:
             prompt = self._in.get_nowait()
-            value = self._api.message(prompt)
-            self._out.put(value)
+            message = self._api.message(prompt)
+            self._out.put(message)
+            tool_calls = message.get("tool_calls", [])
+
+            if len(tool_calls) == 0:
+                self._done = True
         except queue.Empty as e:
             pass # ignoring empty
 
 if __name__ == "__main__":
-    api = API()
+    api = API(**{
+                  "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY")
+              })
     incoming = queue.Queue()
     out = queue.Queue()
     meow = Meow(api=api, _in=incoming, out=out)
 
+    stop = threading.Event()
     def work(ms: int):
-        while True:
+        while not stop.is_set():
             try:
                 meow.tick()
-                time.sleep(ms / 1000)
+                stop.wait(ms / 1000)
             except Exception as e:
                 print(e)
 
     pool = ThreadPoolExecutor(max_workers=1)
     pool.submit(work, 100)
 
-    line = input("meow > ").strip()
+    line = input().strip()
     incoming.put(line)
 
-    while not meow.done():
+    print("processing request...")
+    while not stop.is_set():
+        print('draining')
         try:
             event = out.get(block=True, timeout=1)
-            print(event)
+            print(json.dumps(event, 2, 2))
         except Exception as e:
             pass
+        finally:
+            if meow.done():
+                stop.set() 
+
 
     print("shutting down...")
-    pool.shutdown()
+    pool.shutdown(wait=True)
