@@ -53,13 +53,16 @@ class API:
                           "tool_choice": "auto",
                       })
             data = res.json()
-#            print(data)
+            err = data.get('error')
+            if err:
+                raise Exception(err)
             last_message = data["choices"][0]["message"]
             self._messages.append(last_message)
             return last_message
         except Exception as e:
             raise e # will deal with it later
-        
+        finally:
+            res.close()        
 
 class Meow:
     def __init__(self, api=None, _in=None, out=None, tools=None):
@@ -148,7 +151,7 @@ class BashTool(Tool):
         # print(f"command={command} timeout={timeout}")
         escaped = command.replace("'", "'\\''")
         full_command = f"/bin/bash -c '{escaped}'"
-        print(full_command)
+        # print(full_command)
         status, output = subprocess.getstatusoutput(full_command)
         return f"{output}\nExit status: {status}"
 
@@ -164,8 +167,6 @@ def print_event(**event):
         print(content)
 
 if __name__ == "__main__":
-    print(BashTool().to_json())
-    exit(0)
     tools = [BashTool()]
     api = API(OPENAI_API_KEY=os.environ.get("OPENAI_API_KEY"), tools=tools)
     incoming = queue.Queue()
