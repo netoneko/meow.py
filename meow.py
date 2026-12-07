@@ -12,19 +12,23 @@ class API:
         return "pong"
 
 class Meow:
-    def __init__(self, api=None, incoming=None, out=None):
+    def __init__(self, api=None, _in=None, out=None):
         self._api = api
         self._ticks = 0
-        self._incoming = incoming
+        self._in = _in
         self._out =out
+        self._done = False
+
+    def done(self):
+        return self._done
     
     def tick(self):
 #        print(f"tick {self._ticks}")
         self._ticks += 1
 
         try:
-            prompt = self._incoming.get_nowait()
-            value = api.message(prompt)
+            prompt = self._in.get_nowait()
+            value = self._api.message(prompt)
             self._out.put(value)
         except queue.Empty as e:
             pass # ignoring empty
@@ -32,7 +36,8 @@ class Meow:
 if __name__ == "__main__":
     api = API()
     incoming = queue.Queue()
-    meow = Meow(api=api, incoming=incoming)
+    out = queue.Queue()
+    meow = Meow(api=api, _in=incoming, out=out)
 
     def work(ms: int):
         while True:
@@ -45,11 +50,15 @@ if __name__ == "__main__":
     pool = ThreadPoolExecutor(max_workers=1)
     pool.submit(work, 100)
 
-    while True:
-        line = input("meow > ").strip()
-        if line == "/exit":
-            break
-        incoming.put(line)
+    line = input("meow > ").strip()
+    incoming.put(line)
+
+    while not meow.done():
+        try:
+            event = out.get(block=True, timeout=1)
+            print(event)
+        except Exception as e:
+            pass
 
     print("shutting down...")
     pool.shutdown()

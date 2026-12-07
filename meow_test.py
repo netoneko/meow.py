@@ -1,5 +1,6 @@
 import pytest
 from meow import Meow, API
+import queue
 
 class MockAPI(API):
     pass
@@ -8,9 +9,18 @@ class MockAPI(API):
 def api():
     return MockAPI()
 
-def test_loop(api):
+@pytest.fixture()
+def inc():
+    return queue.Queue()
+
+@pytest.fixture()
+def out():
+    return queue.Queue()
+
+def test_loop(api, inc, out):
     assert api != None
 
-    m = Meow(api=api)
-    res = m.tick("ping")
-    assert res != none
+    m = Meow(api=api, _in=inc, out=out)
+    inc.put("ping")
+    m.tick()
+    assert "pong" == out.get()
