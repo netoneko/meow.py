@@ -22,9 +22,12 @@ class Tool:
             "type": "function",
             "function": {
                 "name": self._name,
-                "properties": self._params,
+                "parameters": {
+                    **self._params, **{
+                        "required": self._required,
+                    }
+                },
             },
-            "required": self._required,
         }
 
 class API:
@@ -59,12 +62,13 @@ class API:
         
 
 class Meow:
-    def __init__(self, api=None, _in=None, out=None):
+    def __init__(self, api=None, _in=None, out=None, tools=None):
         self._api = api
         self._ticks = 0
         self._in = _in
         self._out =out
         self._done = False
+        self._tools = tools
 
     def done(self):
         return self._done
@@ -122,13 +126,14 @@ class Meow:
                 # we are not putting it into self._out because it will be processed on the next tick
 
     def find_tool(self, name):
-        for tool in tools:
+        for tool in self._tools:
             if name == tool.name():
                 return tool
 
 class BashTool(Tool):
     def __init__(self):
-        super().__init__("bash", [{
+        self._name = "bash"
+        self._params = {
                 "type": "object",
                 "properties": {
                     "command": {
@@ -136,9 +141,10 @@ class BashTool(Tool):
                     },
                     "timeout": {
                         "type": "integer",
-                    }
-                }
-             }], ["command"])
+                    },
+                },
+            }
+        self._required = ["command"]
 
     # timeout is ignored
     def run(self, command: str, timeout=None):
@@ -158,11 +164,13 @@ def print_event(**event):
         print(content)
 
 if __name__ == "__main__":
+    print(BashTool().to_json())
+    exit(0)
     tools = [BashTool()]
     api = API(OPENAI_API_KEY=os.environ.get("OPENAI_API_KEY"), tools=tools)
     incoming = queue.Queue()
     out = queue.Queue()
-    meow = Meow(api=api, _in=incoming, out=out)
+    meow = Meow(api=api, _in=incoming, out=out, tools=tools)
 
     stop = threading.Event()
     def work(ms: int):
