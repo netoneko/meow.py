@@ -28,9 +28,7 @@ class Queue:
         if len(self._q) == 0:
             raise QueueEmpty()
         else:
-            first = self._q[0]
-            self._q.remove(first)
-            return first
+            return self._q.pop(0)
 
 class Tool:
     def __init__(self, name, params, required):
