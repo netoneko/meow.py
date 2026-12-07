@@ -7,6 +7,21 @@ import requests
 import json
 import threading
 
+class Tool:
+    def __init__(self, name, params, required):
+        self._name = name
+        self._params = params
+        self._required = required
+    def to_json(self):
+        return {
+            "type": "function",
+            "function": {
+                "name": self._name,
+                "properties": self._properties,
+            },
+            "required": self._required,
+        }
+
 class API:
     def __init__(self, **kwargs):
         self._token = kwargs.get("OPENAI_API_KEY")
@@ -14,6 +29,7 @@ class API:
         self._model = kwargs.get("OPENAI_MODEL", "glm-5.3-flash")
         self._base_path = kwargs.get("OPENAI_BASE_PATH", "api/coding/paas/v4/chat/completions")
         self._messages = []
+        self._tools = kwargs.get("tools", [])
 
     def message(self, prompt):
         self._messages.append({
@@ -28,7 +44,7 @@ class API:
                       json = {
                           "model": self._model,
                           "messages": self._messages,
-                          "tools": [],
+                          "tools": self.tools,
                           "tool_choice": "auto",
                       })
             data = res.json()
@@ -66,9 +82,20 @@ class Meow:
             pass # ignoring empty
 
 if __name__ == "__main__":
-    api = API(**{
-                  "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY")
-              })
+    tools = [
+        Tool("bash", [{
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                    },
+                    "timeout": {
+                        "type": "integer",
+                    }
+                }
+             }], ["command"])
+    ]
+    api = API(OPENAI_API_KEY=os.environ.get("OPENAI_API_KEY"), tools=tools)
     incoming = queue.Queue()
     out = queue.Queue()
     meow = Meow(api=api, _in=incoming, out=out)
