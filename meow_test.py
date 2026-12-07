@@ -36,6 +36,9 @@ class FakeResponse:
     def json(self):
         return self._payload
 
+    def close(self):
+        pass
+
 
 def user_message(content):
     return {"role": "user", "content": content}
