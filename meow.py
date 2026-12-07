@@ -3,10 +3,11 @@ import time
 #import queue
 import os
 import sys
+import time
 import requests
 import json
 import _thread
-import threading
+#import threading
 import subprocess
 
 class QueueEmpty(Exception):
@@ -181,6 +182,21 @@ class BashTool(Tool):
         status, output = subprocess.getstatusoutput(full_command)
         return f"{output}\nExit status: {status}"
 
+class ThreadingEvent():
+    def __init__(self):
+        self._is_set = False
+        self._lock = _thread.allocate_lock()
+
+    def set(self):
+        with self._lock:
+            self._is_set = True
+
+    def is_set(self):
+        with self._lock:
+            return self._is_set
+
+    def wait(self, seconds):
+        time.sleep(seconds)
 
 def print_event(**event):
 #    print(event)
@@ -199,7 +215,7 @@ if __name__ == "__main__":
     out = Queue()
     meow = Meow(api=api, _in=incoming, out=out, tools=tools)
 
-    stop = threading.Event()
+    stop = ThreadingEvent()
     work_finished = _thread.allocate_lock()
     def work(ms: int):
         work_finished.acquire()
@@ -226,14 +242,14 @@ if __name__ == "__main__":
     while not stop.is_set():
 #        print('draining')
         try:
-            event = out.get(block=True, timeout=1)
+            event = out.get()
             print_event(**event)
-            stop.wait(1)
         except QueueEmpty as e:
             pass
         except Exception as e:
             print(e)
         finally:
+            stop.wait(1)
             if meow.done() and len(out) == 0:
                 stop.set() 
 
