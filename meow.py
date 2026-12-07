@@ -6,6 +6,7 @@ import sys
 import requests
 import json
 import threading
+import subprocess
 
 class Tool:
     def __init__(self, name, params, required):
@@ -127,10 +128,12 @@ class BashTool(Tool):
                 }
              }], ["command"])
 
+    # timeout is ignored
     def run(self, command: str, timeout=None):
-        print(f"command={command} timeout={timeout}")
-        return "oof"
-        
+        # print(f"command={command} timeout={timeout}")
+        status, output = subprocess.getstatusoutput(f"/bin/bash -c '{command}'")
+        return f"{output}\nExit status: {status}"
+
 
 if __name__ == "__main__":
     tools = [BashTool()]
