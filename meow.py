@@ -192,7 +192,7 @@ class BashTool(Tool):
         except Exception as e:
             return f"Failed to open file {out_file}: {e}"
 
-        result = f"{output}\nExit status: {status}"
+        result = f"{output}\nExit status: {exit_code}"
         if not signal_num:
             return result
         return f"{result}\nKilled by signal {signal_num}"
