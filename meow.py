@@ -159,8 +159,9 @@ class Meow:
                 return tool
 
 class BashTool(Tool):
-    def __init__(self):
-        self._name = "bash"
+    def __init__(self, name="bash", shell="/bin/bash"):
+        self._name = name
+        self._shell = name
         self._params = {
                  "command": {
                     "type": "string",
@@ -174,7 +175,7 @@ class BashTool(Tool):
     def wrap_command(self, command: str):
         escaped = command.replace("'", "'\\''")
         out_file = f"/tmp/meow.py-{time.time_ns()}.out"
-        return (out_file, f"env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=$HOME /bin/bash -c '{escaped}' > {out_file} 2>&1")
+        return (out_file, f"env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=$HOME {self._shell} -c '{escaped}' > {out_file} 2>&1")
 
     # timeout is ignored
     def run(self, command: str, timeout=None):
@@ -225,8 +226,26 @@ def print_event(**event):
     if content:
         print(content)
 
+def find_shell(shell_env: str, path_env: str, shell_options: List):
+    for shell in shell_options:
+        for d in path_env.split(":"):
+            try:
+                possible_shell_path = f"{d}/{shell}"
+                if os.stat(possible_shell_path):
+                    return (shell, possible_shell_path)
+            except Exception as e:
+                # file not found
+                pass
+
+    # would resolve to (sh, /bin/sh) on the most basic system
+    return (shell_env_path.split("/")[-1], shell_env_path)
+
+
 if __name__ == "__main__":
-    tools = [BashTool()]
+    shell_name, shell = find_shell(shell_env=os.getenv("SHELL", "/bin/sh"),
+                                   path_env=os.getenv("PATH", "/usr/local/bin:/usr/bin:/bin"),
+                                   shell_options=["bash", "zsh", "sh"])
+    tools = [BashTool(name=shell_name, shell=shell)]
     api = API(OPENAI_API_KEY=os.getenv("OPENAI_API_KEY"), tools=tools)
     incoming = Queue()
     out = Queue()
