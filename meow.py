@@ -1,14 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
 import time
-#import queue
 import os
 import sys
 import time
 import requests
 import json
 import _thread
-#import threading
-import subprocess
 
 class QueueEmpty(Exception):
     pass
@@ -68,7 +65,7 @@ class API:
 
     def message(self, data):
         self._messages.append(data)
-
+        res = None
         try:
             res = requests.post(url=f"{self._host}/{self._base_path}", headers={
                           "Authorization": f"Bearer {self._token}",
@@ -89,7 +86,9 @@ class API:
         except Exception as e:
             raise e # will deal with it later
         finally:
-            res.close()        
+            if res:
+                res.close()        
+
 
 class Meow:
     def __init__(self, api=None, _in=None, out=None, tools=None):
@@ -173,14 +172,31 @@ class BashTool(Tool):
             }
         self._required = ["command"]
 
+    def wrap_command(self, command: str):
+        escaped = command.replace("'", "'\\''")
+        out_file = f"/tmp/meow.py-{time.time_ns()}.out"
+        return (out_file, f"env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=$HOME /bin/bash -c '{escaped}' > {out_file} 2>&1")
+
     # timeout is ignored
     def run(self, command: str, timeout=None):
         # print(f"command={command} timeout={timeout}")
-        escaped = command.replace("'", "'\\''")
-        full_command = f"/bin/bash -c '{escaped}'"
-        # print(full_command)
-        status, output = subprocess.getstatusoutput(full_command)
-        return f"{output}\nExit status: {status}"
+        out_file, wrapped_command = self.wrap_command(command)
+        status = os.system(wrapped_command)
+        exit_code = status >> 8 # magic number
+        signal_num = status & 0x7f # non zero if killed
+
+        output = ""
+        try:
+            with open(out_file) as f:
+                output = f.read().strip()
+        except Exception as e:
+            return f"Failed to open file {out_file}: {e}"
+
+        result = f"{output}\nExit status: {status}"
+        if not signal_num:
+            return result
+        return f"{result}\nKilled by signal {signal_num}"
+
 
 class ThreadingEvent():
     def __init__(self):
@@ -195,8 +211,8 @@ class ThreadingEvent():
         with self._lock:
             return self._is_set
 
-    def wait(self, seconds):
-        time.sleep(seconds)
+    def wait_ms(self, milliseconds):
+        time.sleep(milliseconds / 1000)
 
 def print_event(**event):
 #    print(event)
@@ -210,7 +226,7 @@ def print_event(**event):
 
 if __name__ == "__main__":
     tools = [BashTool()]
-    api = API(OPENAI_API_KEY=os.environ.get("OPENAI_API_KEY"), tools=tools)
+    api = API(OPENAI_API_KEY=os.getenv("OPENAI_API_KEY"), tools=tools)
     incoming = Queue()
     out = Queue()
     meow = Meow(api=api, _in=incoming, out=out, tools=tools)
@@ -223,7 +239,7 @@ if __name__ == "__main__":
             while not stop.is_set():
                 try:
                     meow.tick()
-                    stop.wait(ms / 1000)
+                    stop.wait_ms(ms)
                 except Exception as e:
                     print(e)
         finally:
@@ -245,11 +261,10 @@ if __name__ == "__main__":
             event = out.get()
             print_event(**event)
         except QueueEmpty as e:
-            pass
+            stop.wait_ms(1000)
         except Exception as e:
             print(e)
         finally:
-            stop.wait(1)
             if meow.done() and len(out) == 0:
                 stop.set() 
 
