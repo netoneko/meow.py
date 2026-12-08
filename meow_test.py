@@ -96,7 +96,7 @@ class Transport:
 
     def __init__(self):
         self.calls = []
-        self.responses = deque()
+        self.responses = deque([], 64)
         self._original = meow.requests
 
     def install(self):
