@@ -161,7 +161,7 @@ class Meow:
 class BashTool(Tool):
     def __init__(self, name="bash", shell="/bin/bash"):
         self._name = name
-        self._shell = name
+        self._shell = shell
         self._params = {
                  "command": {
                     "type": "string",
@@ -226,7 +226,7 @@ def print_event(**event):
     if content:
         print(content)
 
-def find_shell(shell_env: str, path_env: str, shell_options: List):
+def find_shell(shell_env, path_env, shell_options):
     for shell in shell_options:
         for d in path_env.split(":"):
             try:
@@ -238,7 +238,7 @@ def find_shell(shell_env: str, path_env: str, shell_options: List):
                 pass
 
     # would resolve to (sh, /bin/sh) on the most basic system
-    return (shell_env_path.split("/")[-1], shell_env_path)
+    return (shell_env.split("/")[-1], shell_env)
 
 
 if __name__ == "__main__":
