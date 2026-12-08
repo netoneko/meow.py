@@ -191,6 +191,8 @@ class BashTool(Tool):
                 output = f.read().strip()
         except Exception as e:
             return f"Failed to open file {out_file}: {e}"
+        finally:
+            os.remove(out_file)
 
         result = f"{output}\nExit status: {exit_code}"
         if not signal_num:
