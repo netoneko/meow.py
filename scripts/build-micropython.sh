@@ -47,6 +47,15 @@ done
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
+# GNU Make >= 4.4 defaults to a FIFO-based jobserver, but some sandboxed
+# environments block mkfifo, which wedges recipe execution. Force the classic
+# pipe-based jobserver there. Only set on 4.4+: older makes error out on
+# unknown options.
+if make --version 2>/dev/null | head -n 1 | grep -qE 'GNU Make (4\.[4-9]|[5-9]\.)'; then
+    export MAKEFLAGS="${MAKEFLAGS:+$MAKEFLAGS }--jobserver-style=pipe"
+    log "make >= 4.4: forcing pipe jobserver (sandbox may block mkfifo)"
+fi
+
 # --- dependencies -----------------------------------------------------------
 
 ensure_deps() {
