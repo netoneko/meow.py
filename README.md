@@ -17,3 +17,7 @@ mip.install('requests', mpy=False)
 ```
 
 I used micropython statically built from source on Linux to verify that it works on [Akuma kernel](https://github.com/netoneko/akuma).
+
+## License
+
+BSD-2-Clause, see [LICENSE](LICENSE).
