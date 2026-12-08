@@ -18,15 +18,20 @@ What the suite locks in:
   go to out. With no tool calls requested, done() turns True.
 * An unknown tool must not crash the loop; the error event names it.
 * BashTool.run must survive commands containing quotes.
+* find_shell resolves (name, path) from PATH-like strings: options and
+  dirs are walked in order, and SHELL is the last resort. BashTool must
+  wrap commands with the resolved shell path, not just the tool name.
 """
 
 import json
 # import queue
+import os
+import time
 import unittest
 from collections import deque
 
 import meow
-from meow import API, BashTool, Meow, Tool, print_event
+from meow import API, BashTool, Meow, Tool, find_shell, print_event
 from meow import Queue, QueueEmpty
 
 class FakeResponse:
@@ -392,6 +397,80 @@ class BashToolTests(unittest.TestCase):
         command = "echo " + chr(34) + "it" + chr(39) + "s alive" + chr(34)
         result = BashTool().run(command=command)
         self.assertEqual("it" + chr(39) + "s alive" + "\nExit status: 0", result)
+
+    def test_bash_tool_wraps_resolved_shell(self):
+        # find_shell returns (name, path); the path must reach wrap_command,
+        # not just the tool name
+        out_file, command = BashTool(name="zsh", shell="/bin/zsh").wrap_command("true")
+        self.assertIn("/bin/zsh -c ", command)
+        self.assertTrue(command.endswith("> " + out_file + " 2>&1"))
+
+    def test_bash_tool_run_with_resolved_shell(self):
+        # sh is present wherever this suite runs, so a resolved non-bash
+        # shell can be proven to execute end to end
+        self.assertEqual(
+            "hello\nExit status: 0",
+            BashTool(name="sh", shell="sh").run(command="echo hello"),
+        )
+
+
+# -------------------------------------------------------------- find_shell
+
+class FindShellTests(unittest.TestCase):
+    """find_shell picks the first available shell out of PATH-like strings."""
+
+    # find_shell only checks existence via os.stat, so empty files are
+    # enough to stand in for real shell binaries
+    _dir_seq = [0]
+
+    def make_fake_bin(self, *shell_names):
+        # no tempfile module on micropython: carve a directory out of /tmp
+        # by hand; the counter keeps names unique within the same second
+        self._dir_seq[0] += 1
+        bin_dir = "/tmp/meow-findshell-%d-%d" % (int(time.time()), self._dir_seq[0])
+        os.mkdir(bin_dir)
+        for name in shell_names:
+            open(bin_dir + "/" + name, "w").close()
+        self.addCleanup(self.remove_fake_bin, bin_dir)
+        return bin_dir
+
+    @staticmethod
+    def remove_fake_bin(bin_dir):
+        # no shutil.rmtree on micropython either
+        for name in os.listdir(bin_dir):
+            os.remove(bin_dir + "/" + name)
+        os.rmdir(bin_dir)
+
+    def test_prefers_earlier_shell_option(self):
+        bin_dir = self.make_fake_bin("bash", "sh")
+        self.assertEqual(
+            ("bash", bin_dir + "/bash"),
+            find_shell("/bin/sh", bin_dir, ["bash", "zsh", "sh"]),
+        )
+
+    def test_walks_path_dirs_in_order_and_skips_missing_dirs(self):
+        first = self.make_fake_bin()  # empty: bash is not in here
+        second = self.make_fake_bin("bash")
+        self.assertEqual(
+            ("bash", second + "/bash"),
+            find_shell("/bin/sh", first + ":/no/such/dir:" + second, ["bash", "sh"]),
+        )
+
+    def test_falls_back_to_next_option(self):
+        bin_dir = self.make_fake_bin("sh")
+        self.assertEqual(
+            ("sh", bin_dir + "/sh"),
+            find_shell("/bin/sh", bin_dir, ["bash", "zsh", "sh"]),
+        )
+
+    def test_falls_back_to_shell_env_when_nothing_found(self):
+        # the last resort must resolve from the shell_env argument itself;
+        # a phantom variable name here used to be a NameError waiting
+        bin_dir = self.make_fake_bin()
+        self.assertEqual(
+            ("sh", "/bin/sh"),
+            find_shell("/bin/sh", bin_dir, ["bash", "zsh", "sh"]),
+        )
 
 
 # ------------------------------------------------------------ print_event
