@@ -20,10 +20,8 @@ What the suite locks in:
 * BashTool.run must survive commands containing quotes.
 """
 
-import io
 import json
 # import queue
-import sys
 import unittest
 from collections import deque
 
@@ -400,15 +398,28 @@ class BashToolTests(unittest.TestCase):
 
 class PrintEventTests(unittest.TestCase):
     def capture_print(self, **event):
-        # hand-rolled capsys; micropython's contextlib has no redirect_stdout
-        buf = io.StringIO()
-        original = sys.stdout
-        sys.stdout = buf
+        # sys.stdout is read-only on micropython (pinned qstr, cannot be
+        # reassigned), so patch a print global in meow instead -- the same
+        # attribute swap pattern the Transport helper uses for meow.requests.
+        # Builtins are not module attributes on micropython, so fall back to
+        # the real builtin print when meow has no print global yet.
+        chunks = []
+        had_patch = hasattr(meow, "print")
+        original = getattr(meow, "print", print)
+        meow.print = lambda *args: chunks.append(
+            " ".join(str(a) for a in args) + "\n"
+        )
         try:
             print_event(**event)
         finally:
-            sys.stdout = original
-        return buf.getvalue()
+            if had_patch:
+                meow.print = original
+            else:
+                try:
+                    delattr(meow, "print")
+                except AttributeError:
+                    meow.print = original
+        return "".join(chunks)
 
     def test_print_event_outputs_content_and_reasoning(self):
         self.assertEqual(
