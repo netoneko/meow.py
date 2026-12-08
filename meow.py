@@ -142,7 +142,6 @@ class Meow:
                 }
 
             except Exception as e:
-                print(e)
                 event = {
                     "role": "tool",
                     "tool_call_id": tool_call["id"],
