@@ -61,21 +61,41 @@ class API:
         self._base_path = kwargs.get("OPENAI_BASE_PATH", "api/coding/paas/v4/chat/completions")
         self._messages = []
         self._tools = kwargs.get("tools", [])
+        # One JSON line per round trip: request body, response, timing. Never the Authorization header.
+        self._log_path = kwargs.get("MEOW_LOG")
+        self._max_requests = int(kwargs.get("MEOW_MAX_REQUESTS") or 60)
+        self._requests = 0
+
+    def _log(self, body, t0, status, response):
+        if not self._log_path:
+            return
+        t1 = time.time()
+        record = {"seq": self._requests, "t_start": t0, "t_end": t1, "latency_s": t1 - t0,
+                  "url": f"{self._host}/{self._base_path}", "status": status,
+                  "request": body, "response": response}
+        with open(self._log_path, "a") as f:
+            f.write(json.dumps(record) + "\n")
 
     def message(self, data):
         self._messages.append(data)
+        self._requests += 1
+        if self._requests > self._max_requests:
+            raise Exception(f"request cap {self._max_requests} reached")
         res = None
+        body = {
+            "model": self._model,
+            "messages": self._messages,
+            "tools": [t.to_json() for t in self._tools],
+            "tool_choice": "auto",
+        }
+        t0 = time.time()
         try:
             res = requests.post(url=f"{self._host}/{self._base_path}", headers={
                           "Authorization": f"Bearer {self._token}",
                       },
-                      json = {
-                          "model": self._model,
-                          "messages": self._messages,
-                          "tools": [t.to_json() for t in self._tools],
-                          "tool_choice": "auto",
-                      })
+                      json = body)
             data = res.json()
+            self._log(body, t0, res.status_code, data)
             err = data.get('error')
             if err:
                 raise Exception(err)
@@ -245,7 +265,14 @@ if __name__ == "__main__":
                                    path_env=os.getenv("PATH", "/usr/local/bin:/usr/bin:/bin"),
                                    shell_options=["bash", "zsh", "sh"])
     tools = [BashTool(name=shell_name, shell=shell)]
-    api = API(OPENAI_API_KEY=os.getenv("OPENAI_API_KEY"), tools=tools)
+    endpoint = {k: os.getenv(k) for k in ("OPENAI_HOST", "OPENAI_MODEL", "OPENAI_BASE_PATH") if os.getenv(k)}
+    api = API(OPENAI_API_KEY=os.getenv("OPENAI_API_KEY"), MEOW_LOG=os.getenv("MEOW_LOG"),
+              MEOW_MAX_REQUESTS=os.getenv("MEOW_MAX_REQUESTS"), tools=tools, **endpoint)
+    # Optional system prompt, read from the file MEOW_SYSTEM names; none by default.
+    system_path = os.getenv("MEOW_SYSTEM")
+    if system_path:
+        with open(system_path) as f:
+            api._messages.append({"role": "system", "content": f.read().strip()})
     incoming = Queue()
     out = Queue()
     meow = Meow(api=api, _in=incoming, out=out, tools=tools)
