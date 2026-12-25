@@ -65,48 +65,114 @@ class API:
         self._log_path = kwargs.get("MEOW_LOG")
         self._max_requests = int(kwargs.get("MEOW_MAX_REQUESTS") or 60)
         self._requests = 0
+        # Compaction: when the last response's prompt + completion tokens reach this, summarize the earlier turns
+        # before sending the next message (0 = never). The summary request keeps the tools and the history as its
+        # prefix, so the server serves it from its prompt cache.
+        self._compact_at = int(kwargs.get("MEOW_COMPACT_AT") or 0)
+        self._compact_max_tokens = int(kwargs.get("MEOW_COMPACT_MAX_TOKENS") or 400)
+        # strip (default): no model call; drop the reasoning of earlier turns and cut their tool outputs to
+        # MEOW_COMPACT_KEEP characters (head and tail). summary: the model summarizes the earlier turns.
+        self._compact_mode = kwargs.get("MEOW_COMPACT_MODE") or "strip"
+        self._compact_keep = int(kwargs.get("MEOW_COMPACT_KEEP") or 400)
+        self._last_total = 0
+        self._compactions = 0
 
-    def _log(self, body, t0, status, response):
+    def _log(self, body, t0, status, response, kind="turn"):
         if not self._log_path:
             return
         t1 = time.time()
-        record = {"seq": self._requests, "t_start": t0, "t_end": t1, "latency_s": t1 - t0,
+        record = {"seq": self._requests, "kind": kind, "t_start": t0, "t_end": t1, "latency_s": t1 - t0,
                   "url": f"{self._host}/{self._base_path}", "status": status,
                   "request": body, "response": response}
         with open(self._log_path, "a") as f:
             f.write(json.dumps(record) + "\n")
 
+    def _post(self, body, kind):
+        t0 = time.time()
+        res = requests.post(url=f"{self._host}/{self._base_path}", headers={
+                                "Authorization": f"Bearer {self._token}",
+                            }, json=body)
+        try:
+            data = res.json()
+            self._log(body, t0, res.status_code, data, kind)
+            err = data.get('error')
+            if err:
+                raise Exception(err)
+            usage = data.get("usage") or {}
+            if kind == "turn":
+                self._last_total = usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0)
+            return data["choices"][0]["message"]
+        finally:
+            res.close()
+
+    def _strip(self):
+        """Prune the turns before the last assistant message: no reasoning, tool outputs cut to head and tail."""
+        msgs = self._messages
+        last_asst = max((i for i, m in enumerate(msgs) if m.get("role") == "assistant"), default=None)
+        if last_asst is None:
+            return
+        keep = self._compact_keep
+        out = []
+        for i, m in enumerate(msgs):
+            if i < last_asst:
+                if m.get("role") == "assistant":
+                    m = {k: v for k, v in m.items() if k != "reasoning_content"}
+                elif m.get("role") == "tool":
+                    c = m.get("content") or ""
+                    if len(c) > keep:
+                        m = dict(m, content=f"{c[:keep // 2]}\n[... {len(c) - keep} characters cut ...]\n{c[-keep // 2:]}")
+            out.append(m)
+        self._messages = out
+        self._compactions += 1
+        self._log({"compact": "strip", "messages": out}, time.time(), 0, {}, "compact")
+
+    def _compact(self):
+        if self._compact_mode == "strip":
+            return self._strip()
+        self._summarize()
+
+    def _summarize(self):
+        """Replace the turns between the instruction and the last assistant message with a summary."""
+        msgs = self._messages
+        first_user = next((i for i, m in enumerate(msgs) if m.get("role") == "user"), None)
+        last_asst = max((i for i, m in enumerate(msgs) if m.get("role") == "assistant"), default=None)
+        if first_user is None or last_asst is None or last_asst <= first_user + 1:
+            return  # nothing between the instruction and the last turn to summarize
+        # The history up to the last assistant message ends with tool results, so it is a valid conversation;
+        # same tools, so the prefix is a cache hit.
+        body = {
+            "model": self._model,
+            "messages": msgs[:last_asst] + [{"role": "user", "content": (
+                "Pause the task. Summarize the progress so far for yourself, to continue from: the commands run "
+                "and the key facts their output showed, what is established, and what remains to do. Be brief; "
+                "plain text, no tool calls.")}],
+            "tools": [t.to_json() for t in self._tools],
+            "tool_choice": "none",
+            "max_tokens": self._compact_max_tokens,
+        }
+        summary = (self._post(body, "compact").get("content") or "").strip()
+        instruction = dict(msgs[first_user])
+        instruction["content"] = f"{instruction['content']}\n\nProgress so far (summary of earlier steps):\n{summary}"
+        last = {k: v for k, v in msgs[last_asst].items() if k != "reasoning_content"}
+        self._messages = msgs[:first_user] + [instruction, last] + msgs[last_asst + 1:]
+        self._compactions += 1
+
     def message(self, data):
+        if self._compact_at and self._last_total >= self._compact_at:
+            self._compact()
         self._messages.append(data)
         self._requests += 1
         if self._requests > self._max_requests:
             raise Exception(f"request cap {self._max_requests} reached")
-        res = None
         body = {
             "model": self._model,
             "messages": self._messages,
             "tools": [t.to_json() for t in self._tools],
             "tool_choice": "auto",
         }
-        t0 = time.time()
-        try:
-            res = requests.post(url=f"{self._host}/{self._base_path}", headers={
-                          "Authorization": f"Bearer {self._token}",
-                      },
-                      json = body)
-            data = res.json()
-            self._log(body, t0, res.status_code, data)
-            err = data.get('error')
-            if err:
-                raise Exception(err)
-            last_message = data["choices"][0]["message"]
-            self._messages.append(last_message)
-            return last_message
-        except Exception as e:
-            raise e # will deal with it later
-        finally:
-            if res:
-                res.close()        
+        last_message = self._post(body, "turn")
+        self._messages.append(last_message)
+        return last_message
 
 
 class Meow:
@@ -267,7 +333,10 @@ if __name__ == "__main__":
     tools = [BashTool(name=shell_name, shell=shell)]
     endpoint = {k: os.getenv(k) for k in ("OPENAI_HOST", "OPENAI_MODEL", "OPENAI_BASE_PATH") if os.getenv(k)}
     api = API(OPENAI_API_KEY=os.getenv("OPENAI_API_KEY"), MEOW_LOG=os.getenv("MEOW_LOG"),
-              MEOW_MAX_REQUESTS=os.getenv("MEOW_MAX_REQUESTS"), tools=tools, **endpoint)
+              MEOW_MAX_REQUESTS=os.getenv("MEOW_MAX_REQUESTS"), MEOW_COMPACT_AT=os.getenv("MEOW_COMPACT_AT"),
+              MEOW_COMPACT_MAX_TOKENS=os.getenv("MEOW_COMPACT_MAX_TOKENS"),
+              MEOW_COMPACT_MODE=os.getenv("MEOW_COMPACT_MODE"), MEOW_COMPACT_KEEP=os.getenv("MEOW_COMPACT_KEEP"),
+              tools=tools, **endpoint)
     # Optional system prompt, read from the file MEOW_SYSTEM names; none by default.
     system_path = os.getenv("MEOW_SYSTEM")
     if system_path:
