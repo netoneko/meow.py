@@ -74,6 +74,13 @@ class API:
         # MEOW_COMPACT_KEEP characters (head and tail). summary: the model summarizes the earlier turns.
         self._compact_mode = kwargs.get("MEOW_COMPACT_MODE") or "strip"
         self._compact_keep = int(kwargs.get("MEOW_COMPACT_KEEP") or 400)
+        # bg mode: two server slots (llama-server -np 2). The conversation lives on self._slot; when a reply with a
+        # tool call reaches the trigger, a background thread summarizes on that slot (its cache holds the history)
+        # and prefills the compacted base on the other slot while the tool runs. The next turn waits for it, then
+        # goes to the other slot as base + that reply + the tool result.
+        self._slot = 0
+        self._bg = None  # (thread, result dict) while a background compaction is in flight
+        self._instruction_text = None  # the user's instruction as first given, before any summary was attached
         self._last_total = 0
         self._compactions = 0
 
@@ -157,8 +164,80 @@ class API:
         self._messages = msgs[:first_user] + [instruction, last] + msgs[last_asst + 1:]
         self._compactions += 1
 
+    def _summary_request(self, history, slot):
+        body = {
+            "model": self._model,
+            "messages": history + [{"role": "user", "content": (
+                "Pause the task. Summarize the progress so far for yourself, to continue from: the commands run "
+                "and the key facts their output showed, what is established, and what remains to do. Be brief; "
+                "plain text, no tool calls.")}],
+            "tools": [t.to_json() for t in self._tools],
+            "tool_choice": "none",
+            "max_tokens": self._compact_max_tokens,
+        }
+        if slot is not None:
+            body["id_slot"] = slot
+        return (self._post(body, "compact-summary").get("content") or "").strip()
+
+    def _bg_start(self):
+        """Start the background compaction for the reply just received (the last message)."""
+        msgs = list(self._messages)
+        first_user = next((i for i, m in enumerate(msgs) if m.get("role") == "user"), None)
+        if first_user is None or len(msgs) - 1 <= first_user + 1:
+            return
+        spare = 1 - self._slot
+        result = {}
+        if self._instruction_text is None:
+            self._instruction_text = msgs[first_user].get("content") or ""
+        instruction_text = self._instruction_text
+
+        def work():
+            try:
+                t0 = time.time()
+                summary = self._summary_request(msgs[:-1], self._slot)
+                instruction = dict(msgs[first_user])
+                instruction["content"] = f"{instruction_text}\n\nProgress so far (summary of earlier steps):\n{summary}"
+                base = msgs[:first_user] + [instruction]
+                t1 = time.time()
+                self._post({"model": self._model, "messages": base, "tools": [t.to_json() for t in self._tools],
+                            "tool_choice": "auto", "max_tokens": 0, "id_slot": spare}, "compact-prefill")
+                result.update(base=base, spare=spare, summary_s=t1 - t0, prefill_s=time.time() - t1)
+            except Exception as e:
+                result["error"] = repr(e)
+
+        th = _thread.allocate_lock()
+        th.acquire()
+
+        def run():
+            try:
+                work()
+            finally:
+                th.release()
+
+        _thread.start_new_thread(run, ())
+        self._bg = (th, result)
+
+    def _bg_finish(self):
+        """Wait for the background compaction and switch the conversation to the prepared slot."""
+        th, result = self._bg
+        self._bg = None
+        t0 = time.time()
+        th.acquire()
+        wait_s = time.time() - t0
+        self._log({"compact": "bg", "wait_s": wait_s, **{k: v for k, v in result.items() if k != "base"}},
+                  t0, 0, {}, "compact-switch")
+        if "base" not in result:
+            return  # failed: keep going on the current slot
+        reply = self._messages[-1]
+        self._messages = result["base"] + [reply]
+        self._slot = result["spare"]
+        self._compactions += 1
+
     def message(self, data):
-        if self._compact_at and self._last_total >= self._compact_at:
+        if self._compact_mode == "bg":
+            if self._bg:
+                self._bg_finish()
+        elif self._compact_at and self._last_total >= self._compact_at:
             self._compact()
         self._messages.append(data)
         self._requests += 1
@@ -170,8 +249,13 @@ class API:
             "tools": [t.to_json() for t in self._tools],
             "tool_choice": "auto",
         }
+        if self._compact_mode == "bg":
+            body["id_slot"] = self._slot
         last_message = self._post(body, "turn")
         self._messages.append(last_message)
+        if (self._compact_mode == "bg" and self._compact_at and self._last_total >= self._compact_at
+                and last_message.get("tool_calls")):
+            self._bg_start()
         return last_message
 
 
