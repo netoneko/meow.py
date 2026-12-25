@@ -155,9 +155,11 @@ class API:
                 "plain text, no tool calls.")}],
             "tools": [t.to_json() for t in self._tools],
             "tool_choice": "none",
+            # a thinking model spends the whole budget reasoning and leaves content empty: ask for the answer only
+            "chat_template_kwargs": {"enable_thinking": False},
             "max_tokens": self._compact_max_tokens,
         }
-        summary = (self._post(body, "compact").get("content") or "").strip()
+        summary = self._summary_text(self._post(body, "compact"))
         instruction = dict(msgs[first_user])
         instruction["content"] = f"{instruction['content']}\n\nProgress so far (summary of earlier steps):\n{summary}"
         last = {k: v for k, v in msgs[last_asst].items() if k != "reasoning_content"}
@@ -173,11 +175,18 @@ class API:
                 "plain text, no tool calls.")}],
             "tools": [t.to_json() for t in self._tools],
             "tool_choice": "none",
+            # a thinking model spends the whole budget reasoning and leaves content empty: ask for the answer only
+            "chat_template_kwargs": {"enable_thinking": False},
             "max_tokens": self._compact_max_tokens,
         }
         if slot is not None:
             body["id_slot"] = slot
-        return (self._post(body, "compact-summary").get("content") or "").strip()
+        return self._summary_text(self._post(body, "compact-summary"))
+
+    @staticmethod
+    def _summary_text(msg):
+        """The summary's content, or its reasoning when the content is empty (cut off while still thinking)."""
+        return (msg.get("content") or "").strip() or (msg.get("reasoning_content") or "").strip()
 
     def _bg_start(self):
         """Start the background compaction for the reply just received (the last message)."""
