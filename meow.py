@@ -338,13 +338,18 @@ class BashTool(Tool):
 
         output = ""
         try:
-            with open(out_file) as f:
+            with open(out_file, errors="replace") as f:  # binary output (a download) must not fail the tool
                 output = f.read().strip()
         except Exception as e:
             return f"Failed to open file {out_file}: {e}"
         finally:
             os.remove(out_file)
 
+        # MEOW_TOOL_MAX_CHARS: keep the head and tail of a long output, so one page dump cannot fill the context
+        cap = int(os.getenv("MEOW_TOOL_MAX_CHARS") or 0)
+        if cap and len(output) > cap:
+            output = (f"{output[:cap // 2]}\n[... {len(output) - cap} of {len(output)} characters cut: "
+                      f"use grep, sed -n or head/tail to read the part you need ...]\n{output[-cap // 2:]}")
         result = f"{output}\nExit status: {exit_code}"
         if not signal_num:
             return result
