@@ -233,7 +233,11 @@ class API:
         }
         if self._compact_mode == "bg":
             body["id_slot"] = self._slot
-        last_message = self._post(body, "turn")
+        try:
+            last_message = self._post(body, "turn")
+        except Exception:
+            self._messages.pop()  # the worker retries this turn (Meow.tick puts it back): send it once
+            raise
         self._messages.append(last_message)
         if (self._compact_mode == "bg" and self._compact_at and self._last_total >= self._compact_at
                 and last_message.get("tool_calls")):
@@ -258,13 +262,21 @@ class Meow:
 
         try:
             prompt = self._in.get_nowait()
-            self._out.put(prompt)
-            message = self._api.message(prompt)
-            self._out.put(message)
-            tool_calls = message.get("tool_calls", [])
-            self.run_tools(tool_calls)
         except QueueEmpty as e:
-            pass # ignoring empty
+            return # ignoring empty
+        self._out.put(prompt)
+        try:
+            message = self._api.message(prompt)
+        except RequestCap:
+            raise
+        except Exception:
+            # Put the turn back so the worker retries it: dropped, the session had nothing left to do
+            # and idled until the caller's timeout (a log write that failed on a full disk did that).
+            self._in.put(prompt)
+            raise
+        self._out.put(message)
+        tool_calls = message.get("tool_calls", [])
+        self.run_tools(tool_calls)
 
     def run_tools(self, tool_calls):
         if len(tool_calls) == 0:
@@ -423,18 +435,29 @@ if __name__ == "__main__":
 
     stop = ThreadingEvent()
     work_finished = _thread.allocate_lock()
+    # MEOW_MAX_ERRORS: consecutive failed turns (server errors, a log that cannot be written) before
+    # the session ends, waiting a second longer after each; a success resets the count.
+    max_errors = int(os.getenv("MEOW_MAX_ERRORS") or 5)
     def work(ms: int):
         work_finished.acquire()
+        errors = 0
         try:
             while not stop.is_set():
                 try:
                     meow.tick()
+                    errors = 0
                     stop.wait_ms(ms)
                 except RequestCap as e:
                     print(e)
                     stop.set()
                 except Exception as e:
-                    print(e)
+                    errors += 1
+                    print(f"turn failed ({errors}/{max_errors}): {e}")
+                    if errors >= max_errors:
+                        print("too many failed turns, ending the session")
+                        stop.set()
+                    else:
+                        stop.wait_ms(1000 * errors)
         finally:
             work_finished.release()
 
