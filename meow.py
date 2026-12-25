@@ -224,7 +224,7 @@ class API:
         self._messages.append(data)
         self._requests += 1
         if self._requests > self._max_requests:
-            raise Exception(f"request cap {self._max_requests} reached")
+            raise RequestCap(f"request cap {self._max_requests} reached")
         body = {
             "model": self._model,
             "messages": self._messages,
@@ -356,6 +356,10 @@ class BashTool(Tool):
         return f"{result}\nKilled by signal {signal_num}"
 
 
+class RequestCap(Exception):
+    """MEOW_MAX_REQUESTS reached: the session ends (the worker loop would otherwise retry forever)."""
+
+
 class ThreadingEvent():
     def __init__(self):
         self._is_set = False
@@ -426,6 +430,9 @@ if __name__ == "__main__":
                 try:
                     meow.tick()
                     stop.wait_ms(ms)
+                except RequestCap as e:
+                    print(e)
+                    stop.set()
                 except Exception as e:
                     print(e)
         finally:
