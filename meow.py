@@ -70,10 +70,9 @@ class API:
         # prefix, so the server serves it from its prompt cache.
         self._compact_at = int(kwargs.get("MEOW_COMPACT_AT") or 0)
         self._compact_max_tokens = int(kwargs.get("MEOW_COMPACT_MAX_TOKENS") or 400)
-        # strip (default): no model call; drop the reasoning of earlier turns and cut their tool outputs to
-        # MEOW_COMPACT_KEEP characters (head and tail). summary: the model summarizes the earlier turns.
-        self._compact_mode = kwargs.get("MEOW_COMPACT_MODE") or "strip"
-        self._compact_keep = int(kwargs.get("MEOW_COMPACT_KEEP") or 400)
+        # summary (default): the model summarizes the earlier turns before the next request. bg: the same summary,
+        # made in the background on a second server slot (below).
+        self._compact_mode = kwargs.get("MEOW_COMPACT_MODE") or "summary"
         # bg mode: two server slots (llama-server -np 2). The conversation lives on self._slot; when a reply with a
         # tool call reaches the trigger, a background thread summarizes on that slot (its cache holds the history)
         # and prefills the compacted base on the other slot while the tool runs. The next turn waits for it, then
@@ -111,32 +110,6 @@ class API:
             return data["choices"][0]["message"]
         finally:
             res.close()
-
-    def _strip(self):
-        """Prune the turns before the last assistant message: no reasoning, tool outputs cut to head and tail."""
-        msgs = self._messages
-        last_asst = max((i for i, m in enumerate(msgs) if m.get("role") == "assistant"), default=None)
-        if last_asst is None:
-            return
-        keep = self._compact_keep
-        out = []
-        for i, m in enumerate(msgs):
-            if i < last_asst:
-                if m.get("role") == "assistant":
-                    m = {k: v for k, v in m.items() if k != "reasoning_content"}
-                elif m.get("role") == "tool":
-                    c = m.get("content") or ""
-                    if len(c) > keep:
-                        m = dict(m, content=f"{c[:keep // 2]}\n[... {len(c) - keep} characters cut ...]\n{c[-keep // 2:]}")
-            out.append(m)
-        self._messages = out
-        self._compactions += 1
-        self._log({"compact": "strip", "messages": out}, time.time(), 0, {}, "compact")
-
-    def _compact(self):
-        if self._compact_mode == "strip":
-            return self._strip()
-        self._summarize()
 
     def _summarize(self):
         """Replace the turns between the instruction and the last assistant message with a summary."""
@@ -247,7 +220,7 @@ class API:
             if self._bg:
                 self._bg_finish()
         elif self._compact_at and self._last_total >= self._compact_at:
-            self._compact()
+            self._summarize()
         self._messages.append(data)
         self._requests += 1
         if self._requests > self._max_requests:
@@ -428,7 +401,7 @@ if __name__ == "__main__":
     api = API(OPENAI_API_KEY=os.getenv("OPENAI_API_KEY"), MEOW_LOG=os.getenv("MEOW_LOG"),
               MEOW_MAX_REQUESTS=os.getenv("MEOW_MAX_REQUESTS"), MEOW_COMPACT_AT=os.getenv("MEOW_COMPACT_AT"),
               MEOW_COMPACT_MAX_TOKENS=os.getenv("MEOW_COMPACT_MAX_TOKENS"),
-              MEOW_COMPACT_MODE=os.getenv("MEOW_COMPACT_MODE"), MEOW_COMPACT_KEEP=os.getenv("MEOW_COMPACT_KEEP"),
+              MEOW_COMPACT_MODE=os.getenv("MEOW_COMPACT_MODE"),
               tools=tools, **endpoint)
     # Optional system prompt, read from the file MEOW_SYSTEM names; none by default.
     system_path = os.getenv("MEOW_SYSTEM")
