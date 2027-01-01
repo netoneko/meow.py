@@ -63,8 +63,9 @@ class API:
         self._messages = []
         self._tools = kwargs.get("tools", [])
 
-    def message(self, data):
-        self._messages.append(data)
+    def message(self, data, before=()):
+        """One request. before: the other results of the same turn, which come ahead of data."""
+        self._messages += [*before, data]
         res = None
         try:
             res = requests.post(url=f"{self._host}/{self._base_path}", headers={
@@ -107,8 +108,14 @@ class Meow:
 
         try:
             prompt = self._in.get_nowait()
+            # Every call of a turn has its result by now. They go back together: asked after the first one, the model goes
+            # on without the others, and then each answer it gets belongs to an older call, until the end of the session.
+            before = []
+            while prompt.get("role") == "tool" and len(self._in):
+                before.append(prompt)
+                prompt = self._in.get_nowait()
             self._out.put(prompt)
-            message = self._api.message(prompt)
+            message = self._api.message(prompt, before) if before else self._api.message(prompt)
             self._out.put(message)
             tool_calls = message.get("tool_calls", [])
             self.run_tools(tool_calls)

@@ -351,6 +351,33 @@ class MeowTests(MeowTestCase):
             drain(self.inc),
         )
 
+    def test_results_of_one_turn_go_back_in_one_request(self):
+        m = Meow(api=self.make_api(), _in=self.inc, out=self.out, tools=[EchoTool()])
+        self.transport.enqueue(
+            assistant_message(
+                tool_calls=[
+                    tool_call("call_1", "echo", text="hi"),
+                    tool_call("call_2", "echo", text="bye"),
+                ]
+            )
+        )
+        self.transport.enqueue(assistant_message("Greeted twice."))
+        self.inc.put(user_message("greet twice"))
+
+        m.tick()
+        m.tick()
+
+        self.assertEqual(2, len(self.transport.calls))
+        self.assertEqual(
+            [
+                {"role": "tool", "tool_call_id": "call_1", "content": "echo: hi"},
+                {"role": "tool", "tool_call_id": "call_2", "content": "echo: bye"},
+            ],
+            self.transport.calls[1]["json"]["messages"][-2:],
+        )
+        self.assertEqual(0, len(self.inc))
+        self.assertIs(True, m.done())
+
     def test_full_loop_tool_then_finish(self):
         m = Meow(api=self.make_api(), _in=self.inc, out=self.out, tools=[EchoTool()])
         tool_msg = {
