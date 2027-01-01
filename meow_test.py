@@ -31,7 +31,7 @@ import unittest
 from collections import deque
 
 import meow
-from meow import API, BashTool, Meow, Tool, find_shell, print_event
+from meow import API, BashTool, FileTool, Meow, Tool, find_shell, print_event
 from meow import Queue, QueueEmpty
 
 class FakeResponse:
@@ -415,6 +415,50 @@ class BashToolTests(unittest.TestCase):
 
 
 # -------------------------------------------------------------- find_shell
+
+class FileToolTests(unittest.TestCase):
+    PATH = "meow-file-tool-test.txt"
+
+    def setUp(self):
+        with open(self.PATH, "w") as f:
+            f.write("apples 14\n\tpears 9\nplums 9\n")
+
+    def tearDown(self):
+        os.remove(self.PATH)
+
+    def content(self):
+        with open(self.PATH) as f:
+            return f.read()
+
+    def edit(self, old, new):
+        return FileTool("edit_file").run(path=self.PATH, old_text=old, new_text=new)
+
+    def test_read_gives_the_text_as_it_is_and_says_where_to_go_on(self):
+        result = FileTool("read_file").run(path=self.PATH, offset=1, limit=1)
+        self.assertTrue(result.startswith("\tpears 9\n["))
+        self.assertIn("next_offset 2", result)
+        self.assertTrue(result.endswith("Exit status: 0"))
+
+    def test_read_refuses_what_is_not_there(self):
+        self.assertTrue(FileTool("read_file").run(path="no-such-file").endswith("Exit status: 1"))
+
+    def test_refused_edits_change_nothing(self):
+        before = self.content()
+        for old, new in (("pears: 5", "x"), ("9", "12"), ("", "x"), ("plums", "plums")):
+            self.assertTrue(self.edit(old, new).endswith("Exit status: 1"))
+            self.assertEqual(self.content(), before)
+
+    def test_edit_replaces_the_one_place(self):
+        if not hasattr(os, "lstat"):
+            return  # MicroPython: refused, which the test above covers
+        self.assertTrue(self.edit("pears 9", "pears 12").endswith("Exit status: 0"))
+        self.assertEqual(self.content(), "apples 14\n\tpears 12\nplums 9\n")
+
+    def test_schema_describes_the_arguments(self):
+        function = FileTool("edit_file").to_json()["function"]
+        self.assertEqual(function["parameters"]["required"], ["path", "old_text", "new_text"])
+        self.assertTrue(function["description"])
+
 
 class FindShellTests(unittest.TestCase):
     """find_shell picks the first available shell out of PATH-like strings."""

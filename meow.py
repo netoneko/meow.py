@@ -45,6 +45,7 @@ class Tool:
             "type": "function",
             "function": {
                 "name": self._name,
+                **({"description": self._about} if getattr(self, "_about", None) else {}),
                 "parameters": {
                     "type": "object",
                     "properties": self._params,
@@ -199,6 +200,18 @@ class BashTool(Tool):
         return f"{result}\nKilled by signal {signal_num}"
 
 
+class FileTool(Tool):
+    """read_file or edit_file, from filetools.py."""
+    def __init__(self, name):
+        import filetools
+        self._run = filetools.run
+        self._name = name
+        self._about, self._params, self._required, _ = filetools.SPEC[name]
+
+    def run(self, **params):
+        return self._run(self._name, params)
+
+
 class ThreadingEvent():
     def __init__(self):
         self._is_set = False
@@ -244,7 +257,9 @@ if __name__ == "__main__":
     shell_name, shell = find_shell(shell_env=os.getenv("SHELL", "/bin/sh"),
                                    path_env=os.getenv("PATH", "/usr/local/bin:/usr/bin:/bin"),
                                    shell_options=["bash", "zsh", "sh"])
-    tools = [BashTool(name=shell_name, shell=shell)]
+    # MEOW_TOOLS: bash, read and edit joined with +; bash alone by default
+    makers = {"bash": lambda: BashTool(name=shell_name, shell=shell), "read": lambda: FileTool("read_file"), "edit": lambda: FileTool("edit_file")}
+    tools = [makers[t]() for t in (os.getenv("MEOW_TOOLS") or "bash").split("+")]
     api = API(OPENAI_API_KEY=os.getenv("OPENAI_API_KEY"), tools=tools)
     incoming = Queue()
     out = Queue()
